@@ -19,8 +19,8 @@ for(const item of items){
   statuses[item.asset_status]=(statuses[item.asset_status]||0)+1;
   if(!item.art_direction || item.art_direction.trim().length<10) warnings.push(`${item.id}: art_direction missing/short`);
 }
-if(items.length!==310) errors.push(`catalog total ${items.length}, expected 310`);
-if(collections.size!==15) errors.push(`collection total ${collections.size}, expected 15`);
-if(orientations.portrait!==140 || orientations.landscape!==170) warnings.push(`orientation distribution differs from expected 140/170`);
+if(items.length!==360) errors.push(`catalog total ${items.length}, expected 360`);
+if(collections.size!==16) errors.push(`collection total ${collections.size}, expected 16`);
+if(orientations.portrait!==165 || orientations.landscape!==195) warnings.push(`orientation distribution differs from expected 165/195`);
 console.log(JSON.stringify({total:items.length,collections:collections.size,orientations,statuses,errors,warnings},null,2));
 if(errors.length) process.exit(1);
