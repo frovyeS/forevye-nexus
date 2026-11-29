@@ -374,3 +374,6 @@ a.item{transition:background .15s}
 .admin textarea,.sheet textarea{width:100%}
 .btn.danger{border-color:rgba(255,122,112,.4);color:var(--danger)}
 @media(max-width:640px){.chart{height:200px}.bal-table th:nth-child(3),.bal-table td:nth-child(3){display:none}}
+
+/* Shared FOREVYE crystal currency mark */
+.crystal-mark{width:20px;height:20px;display:inline-block;object-fit:contain;flex:none}

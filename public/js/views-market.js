@@ -130,7 +130,7 @@ export function marketView(screen) {
     mount(holder,
       m.tradable ? null : h('div', { class: 'notice warn', role: 'alert' }, icon('alert', 18), 'Fiyat verisi güncel değil; işlemler geçici olarak durduruldu.'),
       h('div', { class: 'market-hero' },
-        h('div', { class: 'row between' }, h('span', { class: 'row muted' }, icon('market', 18), 'Kristal / FN'), deltaEl(m.change_pct)),
+        h('div', { class: 'row between' }, h('span', { class: 'row muted' }, h('img', { class: 'crystal-mark', src: '/assets/crystal.svg', alt: '' }), 'Kristal / FN'), deltaEl(m.change_pct)),
         h('div', { class: 'price', text: fnPrice(m.price_micro) }),
         sparkline(hist.points), tabs,
         h('div', { class: 'stats' },
