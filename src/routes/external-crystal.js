@@ -1,4 +1,4 @@
-/* Zamanlayıcı -> NEXUS Banka Kristal cüzdanı sunucudan sunucuya bağlantısı.
+/* Zamanlayıcı + Mikro-Klima -> NEXUS Banka CRS kristal defteri sunucudan sunucuya bağlantısı.
    Kimlik: FOREVYE ID userId -> id_links -> bank users.id.
    İstek imzası Mikro-Klima NEXUS_SECRET ile, bankadaki GIFTCARD_API_SECRET ile doğrulanır
    (bu iki secret mevcut hediye-kartı entegrasyonunda zaten ortaktır). */
@@ -105,7 +105,8 @@ async function deposit(env, body) {
   if (!Number.isSafeInteger(qty) || qty < 1 || qty > 10000000000) {
     throw new HttpError(400, 'invalid_qty', 'Aktarılacak kristal miktarı geçersiz.');
   }
-  if (source !== 'mikroklima_wallet' || !/^mkx_[A-Za-z0-9_-]{12,100}$/.test(ref)) {
+  const allowedSources = new Set(['mikroklima_wallet', 'mikroklima_gift', 'mikroklima_admin']);
+  if (!allowedSources.has(source) || !/^mkx_[A-Za-z0-9_-]{12,100}$/.test(ref)) {
     throw new HttpError(400, 'invalid_deposit', 'Kristal aktarım kaydı geçersiz.');
   }
 
@@ -148,18 +149,21 @@ async function deposit(env, body) {
 
 
 
-// Nexus Pass, kristali doğrudan Banka defterinden harcar. ref aynı işlem için sabittir;
+// Nexus Pass ve Mikro-Klima, kristali doğrudan Banka defterinden harcar. ref aynı işlem için sabittir;
 // istek tekrarlandığında ikinci kez düşüm yapılmaz. Tüm miktarlar 1 kristal = 10.000 qty.
 async function spend(env, body) {
   const identity = await account(env, body);
   const qty = Number(body.qty);
   const ref = String(body.ref || '');
   const source = String(body.source || '');
-  const allowedSources = new Set(['nexus_pass_subscription', 'nexus_pass_pack']);
+  const allowedSources = new Set(['nexus_pass_subscription', 'nexus_pass_pack', 'mikroklima_pack']);
   if (!Number.isSafeInteger(qty) || qty < 1 || qty > 10000000000) {
     throw new HttpError(400, 'invalid_qty', 'Harcanacak kristal miktarı geçersiz.');
   }
-  if (!allowedSources.has(source) || !/^nps_[A-Za-z0-9_-]{12,120}$/.test(ref)) {
+  const validRef = source === 'mikroklima_pack'
+    ? /^mkp_[A-Za-z0-9_-]{12,120}$/.test(ref)
+    : /^nps_[A-Za-z0-9_-]{12,120}$/.test(ref);
+  if (!allowedSources.has(source) || !validRef) {
     throw new HttpError(400, 'invalid_spend', 'Kristal harcama kaydı geçersiz.');
   }
 
@@ -216,9 +220,14 @@ async function credit(env, body) {
   const day = String(body.day || '');
   const ref = String(body.ref || '');
   const source = String(body.source || '');
-  if (!Number.isSafeInteger(qty) || qty < 1 || qty > 400000) throw new HttpError(400, 'invalid_qty', 'Kristal ödül miktarı geçersiz.');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || source !== 'zamanlayici_daily') throw new HttpError(400, 'invalid_reward', 'Ödül kaydı geçersiz.');
-  if (!/^timer_[A-Za-z0-9_-]{12,100}$/.test(ref)) throw new HttpError(400, 'invalid_ref', 'Ödül referansı geçersiz.');
+  const maxQty = source === 'mikroklima_streak' ? 600000 : source === 'mikroklima_daily' ? 300000 : 400000;
+  const validSource = new Set(['zamanlayici_daily', 'mikroklima_daily', 'mikroklima_streak']).has(source);
+  const validRef = source === 'zamanlayici_daily' ? /^timer_[A-Za-z0-9_-]{12,100}$/.test(ref)
+    : source === 'mikroklima_daily' ? /^mkd_[A-Za-z0-9_-]{12,100}$/.test(ref)
+    : source === 'mikroklima_streak' ? /^mks_[A-Za-z0-9_-]{12,100}$/.test(ref) : false;
+  if (!Number.isSafeInteger(qty) || qty < 1 || qty > maxQty) throw new HttpError(400, 'invalid_qty', 'Kristal ödül miktarı geçersiz.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !validSource) throw new HttpError(400, 'invalid_reward', 'Ödül kaydı geçersiz.');
+  if (!validRef) throw new HttpError(400, 'invalid_ref', 'Ödül referansı geçersiz.');
 
   const prior = await env.DB.prepare('SELECT ref,user_id,qty,applied_at FROM crystal_reward_credits WHERE id_user_id=? AND source=? AND day=?')
     .bind(body.id_user_id, source, day).first();
@@ -284,7 +293,7 @@ export const externalCrystalRoutes = {
       const r = await spend(env, safeBody);
       return json({ ok: true, ...r, crystals: r.balanceQty / QTY_SCALE });
     }
-    if (url.pathname === '/api/ext/timer-reward/credit') {
+    if (url.pathname === '/api/ext/timer-reward/credit' || url.pathname === '/api/ext/crystal/reward') {
       const r = await credit(env, safeBody);
       return json({ ok: true, ...r, crystals: r.balanceQty / QTY_SCALE });
     }

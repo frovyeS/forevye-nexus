@@ -185,3 +185,64 @@ test('Nexus Pass crystal spend: insufficient balance and reused/conflicting refe
   const badSignature = await signedCall(env, '/api/ext/crystal/spend', { ...body, ref: 'nps_0123456789abcdef_pack_bad_sig_12345' }, { secret: 'wrong-secret-value-with-enough-length' });
   assert.equal(badSignature.status, 401);
 });
+
+test('Mikro-Klima CRS günlük ve seri ödülleri Banka defterine idempotent yazılır', async () => {
+  const { env, userId } = await bankWithLinkedId();
+  const day = '2026-11-29';
+  const daily = {
+    id_user_id: ID_UID, email: EMAIL, email_verified: true,
+    source: 'mikroklima_daily', day, qty: 300000,
+    ref: 'mkd_0123456789abcdef_20261129',
+  };
+  const first = await signedCall(env, '/api/ext/crystal/reward', daily);
+  assert.equal(first.status, 200);
+  assert.equal(first.data.credited, true);
+  assert.equal(first.data.crystals, 30);
+  const retry = await signedCall(env, '/api/ext/crystal/reward', daily);
+  assert.equal(retry.status, 200);
+  assert.equal(retry.data.replayed, true);
+
+  const streak = {
+    ...daily, source: 'mikroklima_streak', qty: 600000,
+    ref: 'mks_0123456789abcdef_7',
+  };
+  const bonus = await signedCall(env, '/api/ext/crystal/reward', streak);
+  assert.equal(bonus.status, 200);
+  assert.equal(bonus.data.crystals, 90);
+  const holding = await one(env, 'SELECT qty,cost_basis FROM crystal_holdings WHERE user_id=?', userId);
+  assert.deepEqual(holding, { qty: 900000, cost_basis: 0 });
+  const claims = await one(env, 'SELECT COUNT(*) AS n FROM crystal_reward_credits WHERE id_user_id=?', ID_UID);
+  assert.equal(claims.n, 2, 'günlük ve seri ödülü ayrı kayıtlarla birer kez işlendi');
+  const tooMuch = await signedCall(env, '/api/ext/crystal/reward', {
+    ...daily, qty: 300001, ref: 'mkd_1123456789abcdef_20261129',
+  });
+  assert.equal(tooMuch.status, 400);
+});
+
+test('Mikro-Klima hediye/admin yatırmaları ve paket harcaması aynı CRS defterini kullanır', async () => {
+  const { env, userId } = await bankWithLinkedId();
+  const base = { id_user_id: ID_UID, email: EMAIL, email_verified: true };
+  for (const [source, ref, qty] of [
+    ['mikroklima_gift', 'mkx_0123456789abcdef_gift_ABC23456789BCD', 120000],
+    ['mikroklima_admin', 'mkx_0123456789abcdef_admin_abcdef123456', 80000],
+  ]) {
+    const r = await signedCall(env, '/api/ext/crystal/deposit', { ...base, source, ref, qty });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+  }
+  const holding0 = await one(env, 'SELECT qty FROM crystal_holdings WHERE user_id=?', userId);
+  assert.deepEqual(holding0, { qty: 200000 });
+
+  const pack = {
+    ...base, source: 'mikroklima_pack', qty: 150000,
+    ref: 'mkp_0123456789abcdef_climate-pack-123456',
+  };
+  const charge = await signedCall(env, '/api/ext/crystal/spend', pack);
+  assert.equal(charge.status, 200);
+  assert.equal(charge.data.charged, true);
+  assert.equal(charge.data.crystals, 5);
+  const retry = await signedCall(env, '/api/ext/crystal/spend', pack);
+  assert.equal(retry.status, 200);
+  assert.equal(retry.data.replayed, true);
+  const holding1 = await one(env, 'SELECT qty FROM crystal_holdings WHERE user_id=?', userId);
+  assert.deepEqual(holding1, { qty: 50000 });
+});
