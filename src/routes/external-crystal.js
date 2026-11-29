@@ -23,6 +23,17 @@ async function ensureSchema(env) {
     UNIQUE(id_user_id, source, day)
   )`).run();
   await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_crystal_reward_user ON crystal_reward_credits(user_id, created_at DESC)').run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS crystal_external_deposits (
+    ref TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id),
+    id_user_id TEXT NOT NULL,
+    source TEXT NOT NULL,
+    qty INTEGER NOT NULL CHECK(qty > 0),
+    created_at INTEGER NOT NULL,
+    applied_at INTEGER,
+    apply_token TEXT
+  )`).run();
+  await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_crystal_external_deposit_user ON crystal_external_deposits(user_id, created_at DESC)').run();
   schemaReady.add(env.DB);
 }
 
@@ -72,6 +83,55 @@ async function account(env, body) {
   }
   const holding = await env.DB.prepare('SELECT qty FROM crystal_holdings WHERE user_id=?').bind(identity.id).first();
   return { userId: identity.id, qty: Number(holding?.qty || 0) };
+}
+
+async function deposit(env, body) {
+  const identity = await account(env, body);
+  const qty = Number(body.qty);
+  const ref = String(body.ref || '');
+  const source = String(body.source || '');
+  if (!Number.isSafeInteger(qty) || qty < 1 || qty > 10000000000) {
+    throw new HttpError(400, 'invalid_qty', 'Aktarılacak kristal miktarı geçersiz.');
+  }
+  if (source !== 'mikroklima_wallet' || !/^mkx_[A-Za-z0-9_-]{12,100}$/.test(ref)) {
+    throw new HttpError(400, 'invalid_deposit', 'Kristal aktarım kaydı geçersiz.');
+  }
+
+  const prior = await env.DB.prepare(`SELECT ref,user_id,id_user_id,source,qty,applied_at
+    FROM crystal_external_deposits WHERE ref=?`).bind(ref).first();
+  if (prior) {
+    if (prior.user_id !== identity.userId || prior.id_user_id !== body.id_user_id || prior.source !== source || prior.qty !== qty || !prior.applied_at) {
+      throw new HttpError(409, 'deposit_replay_conflict', 'Bu aktarım referansı farklı bir işlemde kullanılmış.');
+    }
+    const holding = await env.DB.prepare('SELECT qty FROM crystal_holdings WHERE user_id=?').bind(identity.userId).first();
+    return { credited: false, replayed: true, qty, balanceQty: Number(holding?.qty || 0), ref };
+  }
+
+  const t = now(env);
+  const applyToken = crypto.randomUUID();
+  // Tek D1 batch: referans yalnızca bir kez kaydolur ve yalnızca kazanan apply_token bakiyeyi artırır.
+  await env.DB.batch([
+    env.DB.prepare(`INSERT OR IGNORE INTO crystal_external_deposits
+      (ref,user_id,id_user_id,source,qty,created_at) VALUES(?,?,?,?,?,?)`)
+      .bind(ref, identity.userId, body.id_user_id, source, qty, t),
+    env.DB.prepare(`UPDATE crystal_external_deposits SET applied_at=?,apply_token=?
+      WHERE ref=? AND user_id=? AND id_user_id=? AND source=? AND qty=? AND applied_at IS NULL`)
+      .bind(t, applyToken, ref, identity.userId, body.id_user_id, source, qty),
+    env.DB.prepare(`INSERT INTO crystal_holdings(user_id,qty,cost_basis,updated_at)
+      SELECT ?,?,0,? WHERE EXISTS (
+        SELECT 1 FROM crystal_external_deposits WHERE ref=? AND applied_at=? AND apply_token=?
+      ) ON CONFLICT(user_id) DO UPDATE SET qty=crystal_holdings.qty+excluded.qty,updated_at=excluded.updated_at`)
+      .bind(identity.userId, qty, t, ref, t, applyToken),
+  ]);
+
+  const saved = await env.DB.prepare(`SELECT ref,user_id,id_user_id,source,qty,applied_at,apply_token
+    FROM crystal_external_deposits WHERE ref=?`).bind(ref).first();
+  if (!saved || !saved.applied_at) throw new HttpError(503, 'deposit_not_applied', 'Kristal aktarımı bankaya henüz işlenemedi; aynı işlem anahtarıyla tekrar denenebilir.');
+  if (saved.user_id !== identity.userId || saved.id_user_id !== body.id_user_id || saved.source !== source || saved.qty !== qty) {
+    throw new HttpError(409, 'deposit_replay_conflict', 'Bu aktarım referansı farklı bir işlemde kullanılmış.');
+  }
+  const holding = await env.DB.prepare('SELECT qty FROM crystal_holdings WHERE user_id=?').bind(identity.userId).first();
+  return { credited: saved.apply_token === applyToken, replayed: saved.apply_token !== applyToken, qty, balanceQty: Number(holding?.qty || 0), ref };
 }
 
 async function credit(env, body) {
@@ -136,9 +196,13 @@ export const externalCrystalRoutes = {
       throw new HttpError(400, 'invalid_identity', 'Doğrulanmış FOREVYE ID bilgisi gerekli.');
     }
     const safeBody = { ...body, id_user_id: idUserId, email };
-    if (url.pathname === '/api/ext/timer-reward/account') {
+    if (url.pathname === '/api/ext/timer-reward/account' || url.pathname === '/api/ext/crystal/account') {
       const a = await account(env, safeBody);
       return json({ ok: true, linked: true, qty: a.qty, crystals: a.qty / QTY_SCALE });
+    }
+    if (url.pathname === '/api/ext/crystal/deposit') {
+      const r = await deposit(env, safeBody);
+      return json({ ok: true, ...r, crystals: r.balanceQty / QTY_SCALE });
     }
     if (url.pathname === '/api/ext/timer-reward/credit') {
       const r = await credit(env, safeBody);

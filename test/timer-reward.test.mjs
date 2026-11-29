@@ -99,3 +99,45 @@ test('timer reward: rejects bad signature, unverified identity, malformed amount
   });
   assert.equal(conflicting.status, 409);
 });
+
+test('Mikro-Klima kristal transferi: HMAC doğrulanır, 10.000 birim = 1 kristal, aynı referans ikinci kez yatmaz', async () => {
+  const { env, userId } = await bankWithLinkedId();
+  const body = {
+    id_user_id: ID_UID, email: EMAIL, email_verified: true,
+    source: 'mikroklima_wallet', qty: 250000,
+    ref: 'mkx_0123456789abcdef_transfer-1234567890',
+  };
+  const first = await signedCall(env, '/api/ext/crystal/deposit', body);
+  assert.equal(first.status, 200);
+  assert.equal(first.data.credited, true);
+  assert.equal(first.data.crystals, 25);
+  assert.equal(first.data.qty, 250000);
+
+  const retry = await signedCall(env, '/api/ext/crystal/deposit', body);
+  assert.equal(retry.status, 200);
+  assert.equal(retry.data.replayed, true);
+  assert.equal(retry.data.crystals, 25);
+
+  const holding = await one(env, 'SELECT qty,cost_basis FROM crystal_holdings WHERE user_id=?', userId);
+  assert.deepEqual(holding, { qty: 250000, cost_basis: 0 });
+  const deposits = await one(env, 'SELECT COUNT(*) AS n FROM crystal_external_deposits WHERE id_user_id=?', ID_UID);
+  assert.equal(deposits.n, 1);
+
+  const conflict = await signedCall(env, '/api/ext/crystal/deposit', { ...body, qty: 260000 });
+  assert.equal(conflict.status, 409);
+  const badSignature = await signedCall(env, '/api/ext/crystal/deposit', body, { secret: 'wrong-secret-value-with-enough-length' });
+  assert.equal(badSignature.status, 401);
+});
+
+test('Mikro-Klima kristal transferi: eşleşmeyen banka hesabına yatırma reddedilir', async () => {
+  const { env } = await bankWithLinkedId();
+  await env.DB.prepare('DELETE FROM id_links WHERE id_user_id=?').bind(ID_UID).run();
+  await env.DB.prepare('UPDATE users SET email=? WHERE email=?').bind('different@example.com', EMAIL).run();
+  const r = await signedCall(env, '/api/ext/crystal/deposit', {
+    id_user_id: ID_UID, email: EMAIL, email_verified: true,
+    source: 'mikroklima_wallet', qty: 10000,
+    ref: 'mkx_0123456789abcdef_transfer-abcdefghijkl',
+  });
+  assert.equal(r.status, 409);
+  assert.equal(r.data.error.code, 'bank_account_not_found');
+});
