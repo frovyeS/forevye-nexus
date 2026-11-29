@@ -44,6 +44,18 @@ export const ICONS = {
 };
 
 export function icon(name, size = 20, cls = '') {
+  // Kristal simgesi Banka'nın paylaşılan SVG kaynağından gelir; Pass aynı dosyayı kullanır.
+  if (name === 'market') {
+    const img = document.createElement('img');
+    img.src = '/assets/crystal.svg';
+    img.alt = '';
+    img.width = size;
+    img.height = size;
+    img.className = `ic ic-crystal${cls ? ` ${cls}` : ''}`;
+    img.setAttribute('aria-hidden', 'true');
+    img.setAttribute('focusable', 'false');
+    return img;
+  }
   const d = ICONS[name];
   const svg = document.createElementNS(NS, 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');

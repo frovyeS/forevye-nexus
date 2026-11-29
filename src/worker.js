@@ -214,7 +214,7 @@ export default {
     try {
       const res = url.pathname.startsWith('/api/ext/pass/')
         ? await externalPassRoutes.handle(req, env, url)
-        : (url.pathname.startsWith('/api/ext/timer-reward/') || url.pathname === '/api/ext/crystal/account' || url.pathname === '/api/ext/crystal/deposit')
+        : (url.pathname.startsWith('/api/ext/timer-reward/') || url.pathname === '/api/ext/crystal/account' || url.pathname === '/api/ext/crystal/deposit' || url.pathname === '/api/ext/crystal/spend')
           ? await externalCrystalRoutes.handle(req, env, url)
           : await handleApi(req, env);
       const out = new Response(res.body, res);

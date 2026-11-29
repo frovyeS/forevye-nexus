@@ -34,6 +34,17 @@ async function ensureSchema(env) {
     apply_token TEXT
   )`).run();
   await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_crystal_external_deposit_user ON crystal_external_deposits(user_id, created_at DESC)').run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS crystal_external_spends (
+    ref TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id),
+    id_user_id TEXT NOT NULL,
+    source TEXT NOT NULL,
+    qty INTEGER NOT NULL CHECK(qty > 0),
+    created_at INTEGER NOT NULL,
+    applied_at INTEGER,
+    apply_token TEXT
+  )`).run();
+  await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_crystal_external_spend_user ON crystal_external_spends(user_id, created_at DESC)').run();
   schemaReady.add(env.DB);
 }
 
@@ -135,6 +146,70 @@ async function deposit(env, body) {
   return { credited: saved.apply_token === applyToken, replayed: saved.apply_token !== applyToken, qty, balanceQty: Number(holding?.qty || 0), ref };
 }
 
+
+
+// Nexus Pass, kristali doğrudan Banka defterinden harcar. ref aynı işlem için sabittir;
+// istek tekrarlandığında ikinci kez düşüm yapılmaz. Tüm miktarlar 1 kristal = 10.000 qty.
+async function spend(env, body) {
+  const identity = await account(env, body);
+  const qty = Number(body.qty);
+  const ref = String(body.ref || '');
+  const source = String(body.source || '');
+  const allowedSources = new Set(['nexus_pass_subscription', 'nexus_pass_pack']);
+  if (!Number.isSafeInteger(qty) || qty < 1 || qty > 10000000000) {
+    throw new HttpError(400, 'invalid_qty', 'Harcanacak kristal miktarı geçersiz.');
+  }
+  if (!allowedSources.has(source) || !/^nps_[A-Za-z0-9_-]{12,120}$/.test(ref)) {
+    throw new HttpError(400, 'invalid_spend', 'Kristal harcama kaydı geçersiz.');
+  }
+
+  const prior = await env.DB.prepare(`SELECT ref,user_id,id_user_id,source,qty,applied_at
+    FROM crystal_external_spends WHERE ref=?`).bind(ref).first();
+  if (prior && (prior.user_id !== identity.userId || prior.id_user_id !== body.id_user_id || prior.source !== source || prior.qty !== qty)) {
+    throw new HttpError(409, 'spend_replay_conflict', 'Bu işlem referansı farklı bir harcamada kullanılmış.');
+  }
+  if (prior && prior.applied_at) {
+    const holding = await env.DB.prepare('SELECT qty FROM crystal_holdings WHERE user_id=?').bind(identity.userId).first();
+    return { charged: false, replayed: true, qty, balanceQty: Number(holding?.qty || 0), ref };
+  }
+
+  const t = now(env);
+  const applyToken = crypto.randomUUID();
+  // D1 batch atomiktir. Harcama satırı, bakiye düşümü ve tamamlandı işareti birlikte işlenir.
+  // Yetersiz bakiye durumunda applied_at boş kalır; aynı ref ile tekrar denemek güvenlidir.
+  await env.DB.batch([
+    env.DB.prepare(`INSERT OR IGNORE INTO crystal_external_spends
+      (ref,user_id,id_user_id,source,qty,created_at) VALUES(?,?,?,?,?,?)`)
+      .bind(ref, identity.userId, body.id_user_id, source, qty, t),
+    env.DB.prepare(`UPDATE crystal_external_spends SET apply_token=?
+      WHERE ref=? AND user_id=? AND id_user_id=? AND source=? AND qty=? AND applied_at IS NULL`)
+      .bind(applyToken, ref, identity.userId, body.id_user_id, source, qty),
+    env.DB.prepare(`UPDATE crystal_holdings SET
+      cost_basis = cost_basis - CAST(cost_basis * 1.0 * ? / qty AS INTEGER),
+      qty = qty - ?, updated_at = ?
+      WHERE user_id=? AND qty>=? AND EXISTS (
+        SELECT 1 FROM crystal_external_spends WHERE ref=? AND user_id=? AND apply_token=? AND applied_at IS NULL
+      )`)
+      .bind(qty, qty, t, identity.userId, qty, ref, identity.userId, applyToken),
+    env.DB.prepare(`UPDATE crystal_external_spends SET applied_at=?,apply_token=?
+      WHERE ref=? AND user_id=? AND apply_token=? AND applied_at IS NULL AND changes()=1`)
+      .bind(t, applyToken, ref, identity.userId, applyToken),
+  ]);
+
+  const saved = await env.DB.prepare(`SELECT ref,user_id,id_user_id,source,qty,applied_at,apply_token
+    FROM crystal_external_spends WHERE ref=?`).bind(ref).first();
+  if (!saved || !saved.applied_at) {
+    const holding = await env.DB.prepare('SELECT qty FROM crystal_holdings WHERE user_id=?').bind(identity.userId).first();
+    const balanceQty = Number(holding?.qty || 0);
+    throw new HttpError(400, 'insufficient_crystals', 'Banka kristal bakiyesi bu işlem için yetersiz.', {
+      balance: balanceQty / QTY_SCALE, balanceQty, required: qty / QTY_SCALE,
+    });
+  }
+  const holding = await env.DB.prepare('SELECT qty FROM crystal_holdings WHERE user_id=?').bind(identity.userId).first();
+  return { charged: saved.apply_token === applyToken, replayed: saved.apply_token !== applyToken,
+    qty, balanceQty: Number(holding?.qty || 0), ref };
+}
+
 async function credit(env, body) {
   const identity = await account(env, body);
   const qty = Number(body.qty);
@@ -203,6 +278,10 @@ export const externalCrystalRoutes = {
     }
     if (url.pathname === '/api/ext/crystal/deposit') {
       const r = await deposit(env, safeBody);
+      return json({ ok: true, ...r, crystals: r.balanceQty / QTY_SCALE });
+    }
+    if (url.pathname === '/api/ext/crystal/spend') {
+      const r = await spend(env, safeBody);
       return json({ ok: true, ...r, crystals: r.balanceQty / QTY_SCALE });
     }
     if (url.pathname === '/api/ext/timer-reward/credit') {

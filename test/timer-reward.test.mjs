@@ -141,3 +141,47 @@ test('Mikro-Klima kristal transferi: eşleşmeyen banka hesabına yatırma redde
   assert.equal(r.status, 409);
   assert.equal(r.data.error.code, 'bank_account_not_found');
 });
+
+test('Nexus Pass crystal spend: Bank ledger is charged once and retries cannot double-spend', async () => {
+  const { env, userId } = await bankWithLinkedId();
+  await env.DB.prepare('UPDATE crystal_holdings SET qty=?,cost_basis=?,updated_at=? WHERE user_id=?')
+    .bind(500000, 250, env.__NOW, userId).run();
+  const body = {
+    id_user_id: ID_UID, email: EMAIL, email_verified: true,
+    source: 'nexus_pass_subscription', qty: 125000,
+    ref: 'nps_0123456789abcdef_sub_testidem123456',
+  };
+  const first = await signedCall(env, '/api/ext/crystal/spend', body);
+  assert.equal(first.status, 200);
+  assert.equal(first.data.ok, true);
+  assert.equal(first.data.charged, true);
+  assert.equal(first.data.crystals, 37.5);
+  const again = await signedCall(env, '/api/ext/crystal/spend', body);
+  assert.equal(again.status, 200);
+  assert.equal(again.data.replayed, true);
+  assert.equal(again.data.crystals, 37.5);
+  const holding = await one(env, 'SELECT qty FROM crystal_holdings WHERE user_id=?', userId);
+  assert.deepEqual(holding, { qty: 375000 });
+  const spends = await one(env, 'SELECT COUNT(*) AS n FROM crystal_external_spends WHERE id_user_id=?', ID_UID);
+  assert.equal(spends.n, 1);
+});
+
+test('Nexus Pass crystal spend: insufficient balance and reused/conflicting references are rejected', async () => {
+  const { env, userId } = await bankWithLinkedId();
+  await env.DB.prepare('UPDATE crystal_holdings SET qty=?,cost_basis=0,updated_at=? WHERE user_id=?')
+    .bind(100000, env.__NOW, userId).run();
+  const body = {
+    id_user_id: ID_UID, email: EMAIL, email_verified: true,
+    source: 'nexus_pass_pack', qty: 150000,
+    ref: 'nps_0123456789abcdef_pack_testidem123456',
+  };
+  const poor = await signedCall(env, '/api/ext/crystal/spend', body);
+  assert.equal(poor.status, 400);
+  assert.equal(poor.data.error.code, 'insufficient_crystals');
+  const holding = await one(env, 'SELECT qty FROM crystal_holdings WHERE user_id=?', userId);
+  assert.deepEqual(holding, { qty: 100000 });
+  const other = await signedCall(env, '/api/ext/crystal/spend', { ...body, qty: 50000 });
+  assert.equal(other.status, 409);
+  const badSignature = await signedCall(env, '/api/ext/crystal/spend', { ...body, ref: 'nps_0123456789abcdef_pack_bad_sig_12345' }, { secret: 'wrong-secret-value-with-enough-length' });
+  assert.equal(badSignature.status, 401);
+});
