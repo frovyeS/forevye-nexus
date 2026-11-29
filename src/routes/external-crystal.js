@@ -37,7 +37,7 @@ async function ensureSchema(env) {
   schemaReady.add(env.DB);
 }
 
-async function verifyService(req, env, raw) {
+export async function verifyService(req, env, raw) {
   const secret = env.GIFTCARD_API_SECRET;
   if (!secret || secret.length < 16) throw new HttpError(503, 'service_key_unavailable', 'Banka servis anahtarı ayarlı değil.');
   const ts = req.headers.get('x-nx-timestamp') || '';
@@ -49,14 +49,15 @@ async function verifyService(req, env, raw) {
   if (!safeEqual(expected, sig)) throw new HttpError(401, 'bad_signature', 'Servis imzası geçersiz.');
 }
 
-async function resolveBankUser(env, idUserId, email) {
-  const direct = await env.DB.prepare(`SELECT u.id,u.status,u.suspended_until
+export async function resolveBankUser(env, idUserId, email) {
+  await ensureSchema(env);
+  const direct = await env.DB.prepare(`SELECT u.*
     FROM id_links l JOIN users u ON u.id=l.user_id WHERE l.id_user_id=?`).bind(idUserId).first();
   if (direct) return direct;
 
   // Eski banka hesabı e-posta/parola ile açılmışsa, doğrulanmış FOREVYE ID e-postası
   // aynı hesapla otomatik eşleştirilir. İstemciden hiçbir yedek/anahtar alınmaz.
-  const legacy = await env.DB.prepare(`SELECT id,status,suspended_until FROM users
+  const legacy = await env.DB.prepare(`SELECT * FROM users
     WHERE email=? AND email_verified_at IS NOT NULL`).bind(email).first();
   if (!legacy) return null;
 
@@ -68,7 +69,7 @@ async function resolveBankUser(env, idUserId, email) {
   } catch (_) {
     // Yarış durumunda aşağıda bağlantıyı yeniden okuyacağız.
   }
-  const linked = await env.DB.prepare(`SELECT u.id,u.status,u.suspended_until
+  const linked = await env.DB.prepare(`SELECT u.*
     FROM id_links l JOIN users u ON u.id=l.user_id WHERE l.id_user_id=?`).bind(idUserId).first();
   return linked || null;
 }

@@ -14,6 +14,7 @@ import { passRoutes, passInternalRoutes, passAdminRoutes, passOrigins } from './
 import { shopRoutes, shopAdminRoutes, shopOrigins, cardSkinRoute } from './routes/shop.js';
 import { cronTick } from './lib/market.js';
 import { externalCrystalRoutes } from './routes/external-crystal.js';
+import { externalPassRoutes } from './routes/external-pass.js';
 import { bankRoutes, bankOrigins, useBankToken } from './routes/bank.js';
 
 // [yöntem, yol, işleyici, erişim]  erişim: 'public' | 'user' | 'admin' | 'super' | 'internal' | 'editor'
@@ -211,9 +212,11 @@ export default {
     const cors = siteCors(req, env, url);
     if (req.method === 'OPTIONS' && corsPath(url.pathname)) return new Response(null, { status: cors ? 204 : 403, headers: cors || {} });
     try {
-      const res = (url.pathname.startsWith('/api/ext/timer-reward/') || url.pathname === '/api/ext/crystal/account' || url.pathname === '/api/ext/crystal/deposit')
-        ? await externalCrystalRoutes.handle(req, env, url)
-        : await handleApi(req, env);
+      const res = url.pathname.startsWith('/api/ext/pass/')
+        ? await externalPassRoutes.handle(req, env, url)
+        : (url.pathname.startsWith('/api/ext/timer-reward/') || url.pathname === '/api/ext/crystal/account' || url.pathname === '/api/ext/crystal/deposit')
+          ? await externalCrystalRoutes.handle(req, env, url)
+          : await handleApi(req, env);
       const out = new Response(res.body, res);
       for (const [k, v] of Object.entries(SEC)) out.headers.set(k, v);
       if (cors) for (const [k, v] of Object.entries(cors)) out.headers.set(k, v);

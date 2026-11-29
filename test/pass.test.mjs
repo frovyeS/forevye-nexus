@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import worker from '../src/worker.js';
 import { makeEnv, register, fund, sql, one, D } from './helpers.mjs';
 
@@ -253,4 +254,158 @@ test('pass: /api/pass/mine (banka içi Üyelikler ekranı) — oturumla çalış
   const rf = await asPass(env, 'POST', '/api/internal/refund', { body: { ref: buy.data.purchase.id }, token: 'internal-test-key' });
   assert.equal(rf.status, 201);
   assert.equal((await u.cl.get('/api/pass/mine')).data.entitlements[0].status, 'cancelled');
+});
+
+
+const hmac = (secret, ts, raw) => createHmac('sha256', secret).update(ts + '.' + raw).digest('hex');
+async function asIdBridge(env, idUserId, email, path, payload = {}, { secret = env.GIFTCARD_API_SECRET, timestamp = String(env.__NOW), signature } = {}) {
+  const raw = JSON.stringify({ ...payload, id_user_id: idUserId, email, email_verified: true });
+  const ts = timestamp;
+  const sig = signature || hmac(secret, ts, raw);
+  const res = await worker.fetch(new Request(NEXUS + path, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-nx-timestamp': ts, 'x-nx-signature': sig }, body: raw
+  }), env, {});
+  return { status: res.status, data: await res.json() };
+}
+
+async function linkId(env, userId, email, suffix) {
+  const idUserId = 'usr_' + suffix.repeat(16).slice(0, 16);
+  await env.DB.prepare('INSERT INTO id_links(user_id,id_user_id,linked_at) VALUES(?,?,?)').bind(userId, idUserId, env.__NOW).run();
+  return idUserId;
+}
+
+test('FOREVYE ID -> Nexus Pass signed bridge: kimlik link üzerinden çözülür; katalog ve state sunucudan gelir', async () => {
+  const secret = 'shared-id-nexus-pass-secret-32chars';
+  const { env, u, uid } = await setup({ GIFTCARD_API_SECRET: secret });
+  const idUserId = await linkId(env, uid, 'p@example.com', 'a');
+  await fund(env, uid, 9000);
+  const bad = await asIdBridge(env, idUserId, 'p@example.com', '/api/ext/pass/state', {}, { signature: '0'.repeat(64) });
+  assert.equal(bad.status, 401, 'imza olmadan ID verisi okunamaz');
+  const state = await asIdBridge(env, idUserId, 'p@example.com', '/api/ext/pass/state');
+  assert.equal(state.status, 200); assert.equal(state.data.ok, true);
+  assert.equal(state.data.balance, 9000); assert.equal(state.data.identity.id_user_id, idUserId);
+  assert.deepEqual(state.data.entitlements, []);
+  const catalog = await asIdBridge(env, idUserId, 'p@example.com', '/api/ext/pass/catalog');
+  assert.equal(catalog.status, 200); assert.equal(catalog.data.products[0].price, 5000);
+  const noLink = await asIdBridge(env, 'usr_' + 'b'.repeat(16), 'unlinked@example.com', '/api/ext/pass/state');
+  assert.equal(noLink.status, 409, 'bilinmeyen ID banka hesabı olarak varsayılamaz');
+  void u;
+});
+
+test('ID köprüsünden satın alma: fiyat yalnızca sunucu kataloğundan, aynı anahtar tekrarında tek tahsilat', async () => {
+  const secret = 'shared-id-nexus-pass-secret-32chars';
+  const { env, uid } = await setup({ GIFTCARD_API_SECRET: secret });
+  const idUserId = await linkId(env, uid, 'p@example.com', 'c');
+  await fund(env, uid, 9000);
+  const body = { pid: 'weather-premium-30', idem: 'id_purchase_123456', price: 1, duration_sec: 999999,
+    user_id: 'attacker-controlled-user' };
+  const first = await asIdBridge(env, idUserId, 'p@example.com', '/api/ext/pass/purchase', body);
+  assert.equal(first.status, 201); assert.equal(first.data.ok, true); assert.equal(first.data.purchase.price, 5000);
+  assert.equal(first.data.entitlement.expires - first.data.entitlement.starts, 30 * D);
+  assert.equal((await one(env, 'SELECT balance FROM wallets WHERE user_id=?', uid)).balance, 4000);
+  const repeat = await asIdBridge(env, idUserId, 'p@example.com', '/api/ext/pass/purchase', body);
+  assert.equal(repeat.status, 200); assert.equal(repeat.data.replayed, true);
+  assert.equal(repeat.data.purchase.id, first.data.purchase.id);
+  assert.equal((await one(env, "SELECT COUNT(*) AS n FROM ledger_entries WHERE user_id=? AND type='purchase'", uid)).n, 1);
+  const insufficient = await asIdBridge(env, idUserId, 'p@example.com', '/api/ext/pass/purchase', { pid: 'weather-premium-30', idem: 'id_purchase_654321' });
+  assert.equal(insufficient.status, 200); assert.equal(insufficient.data.code, 'already_active');
+});
+
+test('paylaşım kodu: tek kullanımlıktan 10 hak sınırına kadar, tekrar güvenli; iade tüm paylaşımları kapatır', async () => {
+  const secret = 'shared-id-nexus-pass-secret-32chars';
+  const { env, u, uid } = await setup({ GIFTCARD_API_SECRET: secret });
+  const ownerId = await linkId(env, uid, 'p@example.com', 'd');
+  await fund(env, uid, 9000);
+  const token = await login(env, u);
+  const buy = await asPass(env, 'POST', '/api/pass/purchase', { token, body: { pid: 'weather-premium-30', idem: 'share_source_1234' } });
+  assert.equal(buy.data.ok, true);
+  const createPayload = { purchase_id: buy.data.purchase.id, request_key: 'share_request_123456', max_uses: 2, expires_in_hours: 12 };
+  const create = await asIdBridge(env, ownerId, 'p@example.com', '/api/ext/pass/share/create', createPayload);
+  assert.equal(create.status, 200); assert.equal(create.data.ok, true); assert.match(create.data.code, /^NXP-[A-F0-9]{32}$/);
+  assert.equal(create.data.max_uses, 2); assert.equal(create.data.uses, 0);
+  env.__NOW += 60 * 1000; // aynı idempotency anahtarı zaman ilerleyince de aynı kodu/son tarihi döndürmeli
+  const repeatCreate = await asIdBridge(env, ownerId, 'p@example.com', '/api/ext/pass/share/create', createPayload);
+  assert.equal(repeatCreate.data.code, create.data.code, 'istek tekrarı aynı kodu döndürür');
+  assert.equal(repeatCreate.data.replayed, true);
+  const recipient = await register(env, 'recipient@example.com', 'recipient_user');
+  const recipientUid = (await one(env, 'SELECT id FROM users WHERE username=?', 'recipient_user')).id;
+  const recipientId = await linkId(env, recipientUid, 'recipient@example.com', 'e');
+  const redeemBody = { code: create.data.code };
+  const redeem = await asIdBridge(env, recipientId, 'recipient@example.com', '/api/ext/pass/share/redeem', redeemBody);
+  assert.equal(redeem.status, 200); assert.equal(redeem.data.ok, true); assert.equal(redeem.data.replayed, false);
+  const redeemRepeat = await asIdBridge(env, recipientId, 'recipient@example.com', '/api/ext/pass/share/redeem', redeemBody);
+  assert.equal(redeemRepeat.status, 200); assert.equal(redeemRepeat.data.replayed, true);
+  assert.equal((await one(env, 'SELECT uses FROM nxp_share_codes WHERE id=?', create.data.share_id)).uses, 1);
+  const recipient2 = await register(env, 'recipient2@example.com', 'recipient_two');
+  const recipient2Uid = (await one(env, 'SELECT id FROM users WHERE username=?', 'recipient_two')).id;
+  const recipient2Id = await linkId(env, recipient2Uid, 'recipient2@example.com', 'f');
+  const second = await asIdBridge(env, recipient2Id, 'recipient2@example.com', '/api/ext/pass/share/redeem', redeemBody);
+  assert.equal(second.status, 200); assert.equal(second.data.ok, true);
+  const third = await register(env, 'recipient3@example.com', 'recipient_three');
+  const recipient3Uid = (await one(env, 'SELECT id FROM users WHERE username=?', 'recipient_three')).id;
+  const recipient3Id = await linkId(env, recipient3Uid, 'recipient3@example.com', '1');
+  const exhausted = await asIdBridge(env, recipient3Id, 'recipient3@example.com', '/api/ext/pass/share/redeem', redeemBody);
+  assert.equal(exhausted.status, 409); assert.equal(exhausted.data.error.code, 'share_exhausted');
+  const active = await asIdBridge(env, recipientId, 'recipient@example.com', '/api/ext/pass/state');
+  assert.equal(active.data.entitlements.some(e => e.source === 'shared' && e.pid === 'weather-premium-30'), true);
+  const refund = await asPass(env, 'POST', '/api/internal/refund', { token: 'internal-test-key', body: { ref: buy.data.purchase.id } });
+  assert.equal(refund.status, 201);
+  const closed = await asIdBridge(env, recipientId, 'recipient@example.com', '/api/ext/pass/state');
+  assert.equal(closed.data.entitlements.some(e => e.source === 'shared' && e.status === 'active'), false, 'kaynak satın alma iade edilince paylaşılan hak iptal durumuna geçer');
+  void recipient; void recipient2; void third;
+});
+
+test('paylaşım kodu süre ve iptal sınırı: süresi dolan / iptal edilen kod yeni hak vermez', async () => {
+  const secret = 'shared-id-nexus-pass-secret-32chars';
+  const { env, u, uid } = await setup({ GIFTCARD_API_SECRET: secret });
+  const ownerId = await linkId(env, uid, 'p@example.com', '2');
+  await fund(env, uid, 9000);
+  const token = await login(env, u);
+  const buy = await asPass(env, 'POST', '/api/pass/purchase', { token, body: { pid: 'weather-premium-30', idem: 'share_expire_12345' } });
+  const create = await asIdBridge(env, ownerId, 'p@example.com', '/api/ext/pass/share/create', {
+    purchase_id: buy.data.purchase.id, request_key: 'share_expire_key_123456', max_uses: 1, expires_in_hours: 1
+  });
+  assert.equal(create.status, 200);
+  const revoke = await asIdBridge(env, ownerId, 'p@example.com', '/api/ext/pass/share/revoke', { share_id: create.data.share_id });
+  assert.equal(revoke.status, 200); assert.equal(revoke.data.revoked, true);
+  const other = await register(env, 'expired-recipient@example.com', 'expired_recipient');
+  const otherUid = (await one(env, 'SELECT id FROM users WHERE username=?', 'expired_recipient')).id;
+  const otherId = await linkId(env, otherUid, 'expired-recipient@example.com', '3');
+  const denied = await asIdBridge(env, otherId, 'expired-recipient@example.com', '/api/ext/pass/share/redeem', { code: create.data.code });
+  assert.equal(denied.status, 410); assert.equal(denied.data.error.code, 'share_revoked');
+  env.__NOW += 2 * 3600 * 1000;
+  const expiredCreate = await asIdBridge(env, ownerId, 'p@example.com', '/api/ext/pass/share/create', {
+    purchase_id: buy.data.purchase.id, request_key: 'share_expire_key_654321', max_uses: 1, expires_in_hours: 1
+  });
+  assert.equal(expiredCreate.status, 200);
+  env.__NOW += 2 * 3600 * 1000;
+  const expired = await asIdBridge(env, otherId, 'expired-recipient@example.com', '/api/ext/pass/share/redeem', { code: expiredCreate.data.code });
+  assert.equal(expired.status, 410); assert.equal(expired.data.error.code, 'share_expired');
+  void other;
+});
+
+test('paylaşım kodu: eşzamanlı bozdurma azami kullanım hakkını aşamaz', async () => {
+  const secret = 'shared-id-nexus-pass-secret-32chars';
+  const { env, u, uid } = await setup({ GIFTCARD_API_SECRET: secret });
+  const ownerId = await linkId(env, uid, 'p@example.com', '9');
+  await fund(env, uid, 9000);
+  const token = await login(env, u);
+  const buy = await asPass(env, 'POST', '/api/pass/purchase', { token, body: { pid: 'weather-premium-30', idem: 'share_race_purchase_123' } });
+  const created = await asIdBridge(env, ownerId, 'p@example.com', '/api/ext/pass/share/create', {
+    purchase_id: buy.data.purchase.id, request_key: 'share_race_key_123456', max_uses: 1, expires_in_hours: 24
+  });
+  assert.equal(created.status, 200);
+  const recipients = [];
+  for (let i = 1; i <= 2; i++) {
+    const username = 'race_recipient_' + i;
+    const email = `race${i}@example.com`;
+    await register(env, email, username);
+    const userId = (await one(env, 'SELECT id FROM users WHERE username=?', username)).id;
+    recipients.push({ id: await linkId(env, userId, email, String(i)) , email });
+  }
+  const results = await Promise.all(recipients.map(r => asIdBridge(env, r.id, r.email, '/api/ext/pass/share/redeem', { code: created.data.code })));
+  assert.equal(results.filter(r => r.status === 200 && r.data.ok).length, 1);
+  assert.equal(results.filter(r => r.status === 409 && r.data.error.code === 'share_exhausted').length, 1);
+  assert.equal((await one(env, 'SELECT uses FROM nxp_share_codes WHERE id=?', created.data.share_id)).uses, 1);
+  assert.equal((await one(env, 'SELECT COUNT(*) AS n FROM nxp_share_redemptions WHERE code_id=?', created.data.share_id)).n, 1);
 });
