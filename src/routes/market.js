@@ -1,6 +1,6 @@
 import { HttpError, json, readJson, parseAmount, str, MIN } from '../lib/util.js';
 import { rateLimit } from '../lib/rate.js';
-import { currentPrice, stats24h, history, holdingOf, parseQty, trade, getTradeByKey, ASSET, cfg, QTY_SCALE, PRICE_SCALE } from '../lib/market.js';
+import { currentPrice, stats24h, history, holdingOf, parseQty, trade, getTradeByKey, ASSET, QTY_SCALE, PRICE_SCALE } from '../lib/market.js';
 import { balanceOf } from './wallet.js';
 import { grantAchievement } from './misc.js';
 import { perksOf, spreadFor } from '../lib/shop.js';
@@ -23,8 +23,7 @@ function position(h, p) {
 export const marketRoutes = {
   async overview(req, env, url, { user }) {
     const p = await currentPrice(env, { spreadBps: spreadFor(env, await perksOf(env, user.id)) });
-    const c = cfg(env);
-    const meta = { asset: ASSET, currency: env.CURRENCY_CODE || 'FN', qty_scale: QTY_SCALE, price_scale: PRICE_SCALE, max_trade_minor: c.maxTradeMinor };
+    const meta = { asset: ASSET, currency: env.CURRENCY_CODE || 'FN', qty_scale: QTY_SCALE, price_scale: PRICE_SCALE, max_trade_minor: null };
     if (!p) return json({ ...meta, available: false });
     const [st, h] = await Promise.all([stats24h(env, p.mid_micro), holdingOf(env, user.id)]);
     return json({ ...meta, available: true, tradable: !p.stale, ...publicPrice(env, p), ...st, you: position(h, p), balance: await balanceOf(env, user.id) });

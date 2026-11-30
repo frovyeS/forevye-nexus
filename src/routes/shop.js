@@ -12,7 +12,7 @@ import { balanceOf } from './wallet.js';
 import { auditStmt } from './admin.js';
 import { grantAchievement } from './misc.js';
 import { ownCard, shape as cardShape, prepareCardCreation, ensureMarketCardDeliveries, ensureCardNotListed } from './cards.js';
-import { suggestDisplayName } from '../../shared/card-contract.js';
+import { suggestDisplayName, LABEL_MAX } from '../../shared/card-contract.js';
 import { ensureShopSchema, parseData, cleanData, limitsFor, skinsOf, RARITIES, KINDS } from '../lib/shop.js';
 import { requireCardMoneySchema } from '../lib/card-money-schema.js';
 import { ensureCommunityMarketSchema } from '../lib/community-market-schema.js';
@@ -399,6 +399,7 @@ export const shopRoutes = {
     const idem = str(b.idem, { min: 8, max: 80, name: 'idem' });
     if (!/^[A-Za-z0-9_-]+$/.test(idem)) throw new HttpError(400, 'invalid_idem', 'Geçersiz işlem anahtarı.');
     const cardId = b.card_id ? str(b.card_id, { min: 8, max: 64, name: 'card_id' }) : null;
+    const hideCardName = b.hide_card_name === true;
     if (cardId) await requireCardMoneySchema(env);
     await rateLimit(env, `shopbuy:${user.id}`, 20, 10 * MIN);
     const externalRef = `shop:${user.id}:${idem}`;
@@ -426,7 +427,9 @@ export const shopRoutes = {
     const productData = parseData(p.data);
     const isDeliverableCard = !!productData.skin;
     const preparedCard = isDeliverableCard ? await prepareCardCreation(env, user, {
-      label: p.name,
+      // Kart etiketi kullanıcının tercihidir. Uzun katalog başlığı kart etiketine sığmıyorsa
+      // satın almayı engelleme; katalog ve işlem kayıtlarında p.name aynen korunur.
+      label: hideCardName || String(p.name || '').length > LABEL_MAX ? '' : p.name,
       displayName: suggestDisplayName(user.username),
       additionalSlots: Number(productData.perks?.extra_cards || 0),
       orientation: productData.orientation || 'landscape',

@@ -96,6 +96,17 @@ test('yetersiz bakiye ve kristal', async () => {
   await consistent(env);
 });
 
+test('kristal dönüşümünde eski işlem limiti yok sayılır; tek işlem 89.000 FN üstüne çıkabilir', async () => {
+  const { env, u } = await setup({ MARKET_MAX_TRADE_MINOR: '1' });
+  await fund(env, u.me.user.id, 20000000); // 200.000 FN ek bakiye
+  const meta = await u.cl.get('/api/market');
+  assert.equal(meta.data.max_trade_minor, null, 'API sabit işlem limiti bildirmemeli');
+  const r = await u.cl.post('/api/market/trade', { side: 'buy', qty: '6000', idempotency_key: key() });
+  assert.equal(r.status, 201, '89.000 FN üzerindeki alış tek işlemde tamamlanmalı');
+  assert.equal(r.data.total, 15075000);
+  await consistent(env);
+});
+
 test('tekrar isteği ve geçersiz girişler', async () => {
   const { env, u } = await setup();
   const k = key();

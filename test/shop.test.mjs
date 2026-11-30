@@ -7,6 +7,7 @@ import { SEED, MIGRATION_SQL, cleanData } from '../src/lib/shop.js';
 import '../shared/card-skins.js';
 import '../shared/card-rules.js';
 import '../public/js/qrcode.js';
+import '../public/js/card-skinink.js';
 import '../public/js/card-render.js';
 import { defaultDesign, defaultPortraitDesign } from '../shared/card-contract.js';
 
@@ -40,9 +41,28 @@ async function mk(env, name) {
   u.uid = u.me.user.id; u.token = await tokenFor(env, u);
   return u;
 }
-const buy = (env, token, pid, idem, card_id = null) => asShop(env, 'POST', '/api/shop/purchase', { token, body: { pid, idem: idem || `idem-shop-${++n}-abcdefgh`, ...(card_id ? { card_id } : {}) } });
+const buy = (env, token, pid, idem, card_id = null, hide_card_name = false) => asShop(env, 'POST', '/api/shop/purchase', { token, body: { pid, idem: idem || `idem-shop-${++n}-abcdefgh`, ...(card_id ? { card_id } : {}), ...(hide_card_name ? { hide_card_name: true } : {}) } });
 const bal = async (env, uid) => (await one(env, 'SELECT balance FROM wallets WHERE user_id = ?', uid)).balance;
 const post = (env, path, body, headers = KEY) => worker.fetch(new Request(NEXUS + path, { method: 'POST', headers, body: JSON.stringify(body) }), env, {}).then(async (r) => ({ status: r.status, data: await r.json() }));
+
+test('uzun katalog adı kart teslimini engellemez; kullanıcı kart etiketini tek seçimle kaldırabilir', async () => {
+  const longProduct = SEED.find((p) => p.kind === 'design' && p.name.length > 30);
+  assert.ok(longProduct, '30 karakterden uzun tasarım ürünü test kataloğunda bulunmalı');
+  const shortProduct = SEED.find((p) => p.kind === 'design' && p.name.length <= 30);
+  assert.ok(shortProduct, 'kısa etiketli tasarım ürünü test kataloğunda bulunmalı');
+  const { env, token, uid } = await setup({}, 'label_choice');
+  await fund(env, uid, FN(20000));
+
+  const longBuy = await buy(env, token, longProduct.id, 'long-label-buy-001');
+  assert.equal(longBuy.status, 201, 'uzun katalog adı satın almayı engellememeli');
+  assert.equal(longBuy.data.delivery.card.label, '', 'sığmayan ürün adı otomatik boş kart etiketiyle teslim edilmeli');
+  assert.equal(longBuy.data.purchase.name, longProduct.name, 'Market satın alma kaydındaki ürün adı korunmalı');
+
+  const optedOut = await buy(env, token, shortProduct.id, 'hide-label-buy-001', null, true);
+  assert.equal(optedOut.status, 201);
+  assert.equal(optedOut.data.delivery.card.label, '', 'kullanıcı kısa ürün adını da kart etiketinden kaldırabilmeli');
+  assert.equal(optedOut.data.purchase.name, shortProduct.name, 'ürün kataloğu adı yine korunmalı');
+});
 
 test('market: bilet tek kullanımlık, jeton yalnızca /api/shop uçlarında geçerli, CORS yalnızca SHOP_URL kaynağı', async () => {
   const { env, u, token } = await setup();
@@ -71,11 +91,11 @@ test('market: SHOP_URL yoksa bilet 503; katalog tohumu ve fiyatlar sunucudan gel
   const black = list.find((p) => p.id === 'card_black');
   assert.equal(black.price, FN(40000)); assert.equal(black.stock_left, 50); assert.equal(black.skin, 'royal'); assert.equal(black.perks.limit_mult, 3);
   assert.ok(list.some((p) => p.kind === 'design') && list.some((p) => p.kind === 'function'));
-  assert.equal(list.filter((p) => p.kind === 'design').length, 405, '45 mevcut yüzey + 360 sınırlı koleksiyon ürünü sunulur');
+  assert.equal(list.filter((p) => p.kind === 'design').length, 494, '45 mevcut yüzey + 449 sınırlı koleksiyon ürünü sunulur');
   const limited = list.filter((p) => p.id.startsWith('nx250_') || p.id.startsWith('nx280_'));
-  assert.equal(limited.length, 360);
+  assert.equal(limited.length, 449);
   assert.ok(limited.every((p) => p.stock_total === 2 && p.max_qty === 1 && p.collection && ['portrait','landscape'].includes(p.orientation)));
-  assert.equal(new Set(limited.map((p) => p.id)).size, 360);
+  assert.equal(new Set(limited.map((p) => p.id)).size, 449);
   const imperial = list.find((p) => p.id === 'skin_imperial');
   assert.equal(imperial.skin, 'imperial'); assert.equal(imperial.price, FN(16500));
   assert.equal(imperial.stock_left, 28); assert.equal(imperial.stock_total, 28);
@@ -333,8 +353,8 @@ test('market yönetimi: katalog yazma yalnızca süper yönetici; skin/perk/stok
 
 test('kart yüzeyleri: tohum ürünleri geçerli skin kullanır, yazı rengi okunaklı, kullanıcı katmanları gizlenir', () => {
   const S = globalThis.FNXSkins, X = globalThis.FNXRender;
-  assert.equal(S.IDS.length, 408, '45 mevcut yüzey + 360 koleksiyon yüzeyi + 3 fonksiyonel kart yüzeyi');
-  assert.equal(SEED.filter((p) => p.kind === 'design').length, 405);
+  assert.equal(S.IDS.length, 497, '45 mevcut yüzey + 449 koleksiyon yüzeyi + 3 fonksiyonel kart yüzeyi');
+  assert.equal(SEED.filter((p) => p.kind === 'design').length, 494);
   for (const p of SEED.filter((x) => x.kind === 'design')) {
     const item = S.list.find((x) => x.productId === p.id);
     assert.ok(item, `${p.id}: editör ve Market kataloğunda görünmeli`);
@@ -343,12 +363,13 @@ test('kart yüzeyleri: tohum ürünleri geçerli skin kullanır, yazı rengi oku
   for (const p of SEED) { const c = cleanData(p.data); assert.ok(c.data, `${p.id}: ${c.error}`); if (p.data.skin) assert.ok(S.has(p.data.skin), p.id); }
   for (const id of S.IDS) {
     const m = S.meta(id);
-    for (const bg of m.bg) assert.ok(X.contrast(m.brand, bg) >= 4.5, `${id}: ${m.brand} / ${bg} kontrastı düşük`);
+    const needsFallbackPlate = m.bg.some((bg) => X.contrast(m.brand, bg) < 4.5);
     const out = S.get(id).build('t', { animate: true, serial: '007/100' });
     const all = out.defs + out.under + out.over + out.edge;
     assert.ok(!/<script|href=|javascript:|onload=|onerror=|<image|<foreignObject/i.test(all), `${id}: güvensiz içerik`);
     const svg = X.cardSvg(defaultDesign('MARKET TEST'), { last4: 'NX01', cardToken: 'NXC-TEST-NX01', skin: id, skinSerial: '001/028' }, { prefix: 'test' + id, animate: false });
     assert.ok(svg.includes(`data-skin=\"${id}\"`), `${id}: tam kart SVG önizlemesi çizilmeli`);
+    if (needsFallbackPlate) assert.ok(svg.includes('data-sys=\"scrim\"'), `${id}: düşük kontrastlı yeni skin yazısı plaka ile korunmalı`);
   }
   const portrait = { ...defaultDesign('PORTRAIT TEST'), orientation: 'portrait' };
   const portraitSvg = X.cardSvg(portrait, { last4: '2801', cardToken: 'NXC-TEST-2801', skin: 'nx250_001' }, { prefix: 'portrait280', animate: false });

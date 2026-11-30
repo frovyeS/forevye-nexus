@@ -176,8 +176,8 @@ function tradePanel(m, redraw, allCards = []) {
     const parse = () => {
       const value = input.value.trim().replace(',', '.');
       if (!value) return null;
-      if (!/^\d{1,6}(\.\d{1,4})?$/.test(value) || Number(value) <= 0) {
-        return { bad: 'Kristal miktarını 0,0001 ile 999999,9999 arasında gir (en fazla 4 ondalık).' };
+      if (!/^\d{1,12}(\.\d{1,4})?$/.test(value) || Number(value) <= 0) {
+        return { bad: 'Kristal miktarını en fazla 4 ondalık ve 12 tam basamakla gir.' };
       }
       const [whole, fraction = ''] = value.split('.');
       const qty = Number(whole) * 10000 + Number(fraction.padEnd(4, '0'));
@@ -185,6 +185,7 @@ function tradePanel(m, redraw, allCards = []) {
       const product = BigInt(qty) * BigInt(price);
       const div = 100000000n;
       const minor = Number(side === 'buy' ? (product + div - 1n) / div : product / div);
+      if (!Number.isSafeInteger(minor)) return { bad: 'İşlem tutarı güvenli hesaplama sınırını aşıyor; miktarı daha küçük parçalara böl.' };
       return { qty, minor, body: { qty: (qty / 10000).toFixed(4) } };
     };
     const updateQuote = () => {
@@ -244,8 +245,7 @@ function tradePanel(m, redraw, allCards = []) {
           ['1 KRS', () => setAmount('1,0000')],
           ['5 KRS', () => setAmount('5,0000')],
           ['Maksimum', () => {
-            const cap = Math.min(available(), m.max_trade_minor);
-            const maxQty = Number((BigInt(Math.max(0, cap)) * 100000000n) / BigInt(price));
+            const maxQty = Number((BigInt(Math.max(0, Math.floor(available()))) * 100000000n) / BigInt(price));
             setAmount((maxQty / 10000).toFixed(4).replace('.', ','));
           }],
         ]
@@ -253,8 +253,7 @@ function tradePanel(m, redraw, allCards = []) {
           ['%25', () => setAmount((Math.floor(Number(m.you.qty || 0) * 0.25) / 10000).toFixed(4).replace('.', ','))],
           ['%50', () => setAmount((Math.floor(Number(m.you.qty || 0) * 0.50) / 10000).toFixed(4).replace('.', ','))],
           ['Tümü', () => {
-            const maxByLimit = Number((BigInt(m.max_trade_minor) * 100000000n) / BigInt(price));
-            setAmount((Math.min(Number(m.you.qty || 0), maxByLimit) / 10000).toFixed(4).replace('.', ','));
+            setAmount((Number(m.you.qty || 0) / 10000).toFixed(4).replace('.', ','));
           }],
         ];
     const shortcutRow = h('div', { class: 'chips trade-shortcuts' }, shortcuts.map(([label, run]) => h('button', { type: 'button', text: label, onClick: run })));
@@ -267,7 +266,6 @@ function tradePanel(m, redraw, allCards = []) {
       if (!parsed) { error.textContent = 'Önce almak veya satmak istediğin kristal miktarını gir.'; return; }
       if (parsed.bad) { error.textContent = parsed.bad; return; }
       if (parsed.minor < 1) { error.textContent = 'İşlem tutarı çok küçük. Biraz daha fazla kristal gir.'; return; }
-      if (parsed.minor > m.max_trade_minor) { error.textContent = `Tek işlem sınırı ${money(m.max_trade_minor, cur())}. Daha düşük miktar gir.`; return; }
       if (side === 'buy' && parsed.minor > available()) { error.textContent = cardChoice ? 'Seçtiğin kartta yeterli FN yok. Önce karta para yükle.' : 'Ana cüzdanında yeterli FN yok.'; return; }
       if (side === 'sell' && parsed.qty > Number(m.you.qty || 0)) { error.textContent = 'Elindeki kristal miktarı bu satış için yeterli değil.'; return; }
       const sourceName = side === 'buy' && cardChoice

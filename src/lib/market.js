@@ -15,7 +15,6 @@ export const cfg = (env) => ({
   snapshotMs: cfgNum(env, 'MARKET_SNAPSHOT_SEC', 300) * 1000,
   staleMs: cfgNum(env, 'MARKET_STALE_SEC', 900) * 1000,
   spreadBps: cfgNum(env, 'MARKET_SPREAD_BPS', 50),            // her iki yön için orta fiyattan sapma
-  maxTradeMinor: cfgNum(env, 'MARKET_MAX_TRADE_MINOR', 8900000),
   slipBps: cfgNum(env, 'MARKET_SLIPPAGE_BPS', 100),           // istemcinin gördüğü fiyattan en fazla %1 sapma
   initialPriceMicro: cfgNum(env, 'MARKET_INITIAL_PRICE_MICRO', 32000000), // başlangıç: 32,0000 FN/KRS
   goldApiUrl: env.MARKET_GOLD_API_URL || '',
@@ -359,7 +358,7 @@ export const qtyForProceeds = (minor, priceMicro) => Number((BigInt(minor) * COS
 // "1.2345" -> 12345 (en fazla 4 ondalık)
 export function parseQty(v) {
   const s = typeof v === 'number' ? String(v) : v;
-  if (typeof s !== 'string' || !/^\d{1,6}(\.\d{1,4})?$/.test(s.trim())) throw new HttpError(400, 'invalid_qty', 'Geçersiz kristal miktarı (en fazla 4 ondalık).');
+  if (typeof s !== 'string' || !/^\d{1,12}(\.\d{1,4})?$/.test(s.trim())) throw new HttpError(400, 'invalid_qty', 'Geçersiz kristal miktarı (en fazla 4 ondalık ve 12 tam basamak).');
   const [i, f = ''] = s.trim().split('.');
   const q = Number(i) * QTY_SCALE + Number(f.padEnd(4, '0'));
   if (!Number.isSafeInteger(q) || q <= 0) throw new HttpError(400, 'invalid_qty', 'Miktar sıfırdan büyük olmalı.');
@@ -390,10 +389,9 @@ export async function trade(env, user, { side, qty: qtyIn, amountMinor, key, exp
   }
   let qty = qtyIn;
   if (qty === undefined) qty = side === 'buy' ? qtyForSpend(amountMinor, price) : qtyForProceeds(amountMinor, price);
-  if (!Number.isSafeInteger(qty) || qty <= 0 || qty > 1e9) throw new HttpError(400, 'invalid_qty', 'Miktar çok küçük veya geçersiz.');
+  if (!Number.isSafeInteger(qty) || qty <= 0) throw new HttpError(400, 'invalid_qty', 'Miktar çok küçük veya güvenli sayı sınırının dışında.');
   const total = side === 'buy' ? costBuy(qty, price) : proceedsSell(qty, price);
-  if (total < 1) throw new HttpError(400, 'too_small', 'İşlem tutarı çok küçük.');
-  if (total > c.maxTradeMinor) throw new HttpError(400, 'limit_exceeded', `İşlem başına en fazla ${fmtMinor(c.maxTradeMinor)} FN değerinde işlem yapabilirsiniz.`);
+  if (!Number.isSafeInteger(total) || total < 1) throw new HttpError(400, 'amount_precision', 'İşlem tutarı güvenli hesaplama sınırını aşıyor. Miktarı daha küçük parçalara bölün.');
 
   let paymentCard = null;
   if (cardId) {

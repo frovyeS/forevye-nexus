@@ -127,7 +127,8 @@
   }
 
   var CHIP_STOPS = {
-    gold: ['#F6DC95', '#C9993F', '#EBCB78'], silver: ['#F1F3F8', '#A5ABBA', '#DDE1EA'], rose: ['#F3C9A7', '#B5744B', '#E7B28A']
+    gold: ['#F6DC95', '#C9993F', '#EBCB78'], silver: ['#F1F3F8', '#A5ABBA', '#DDE1EA'], rose: ['#F3C9A7', '#B5744B', '#E7B28A'],
+    titanium: ['#C9C6BF', '#77746E', '#ADAAA3'], onyx: ['#6A6E78', '#23252B', '#4A4D56'], emerald: ['#9BE3C4', '#2E8C6A', '#72CBA6']
   };
 
   function bgGrad(P, bp) {
@@ -163,7 +164,8 @@
   }
 
 
-  function qrMarkup(cardToken, P, x, y, size) {
+  var PREVIEW_TOKEN = 'NXC-PREVIEW1';
+  function qrMarkup(cardToken, x, y, size) {
     if (!cardToken || !root.FNXQRCode) return '';
     try {
       var qr = new root.FNXQRCode(0, (root.FNXQRErrorCorrectLevel || {}).M || 0);
@@ -186,6 +188,23 @@
     var sk = sys && sys.skin && root.FNXSkins ? root.FNXSkins.get(sys.skin) : null;
     var sp = sk ? sk.build(P, { animate: o.animate !== false, serial: sys.skinSerial ? String(sys.skinSerial).replace(/[^0-9\/]/g, '') : '', width: W, height: H, orientation: d && d.orientation }) : null;
     if (sp) { t.brand = sk.brand; t.name = sk.brand; t.plate = false; t.nameFallback = false; }
+    // Yazı rengi: skin yokken zemin katmanlarına, skin varken skin'in gerçek piksellerine göre seçilir (FNXInk).
+    // Kullanıcının seçtiği özel renk (Ad rengi / Sistem yazı rengi) okunabiliyorsa uygulanır; okunamıyorsa otomatik renge dönülür.
+    var wantSys = d.sysStyle && d.sysStyle.color && d.sysStyle.color !== 'auto' ? d.sysStyle.color : null;
+    var wantName = d.nameStyle && d.nameStyle.color && d.nameStyle.color !== 'auto' ? d.nameStyle.color : null;
+    function inkOf(box, role) {
+      var want = role === 'name' ? wantName : wantSys;
+      if (sp) {
+        var I = root.FNXInk && root.FNXInk.pick(sk.id, W, H, box, sk.brand, want);
+        // Yeni koleksiyon skin'lerinde piksel haritası bulunmuyorsa kontrastsız çıplak yazı çizme.
+        // Açık mürekkebi yumuşak koyu plaka üzerinde göster; kartın kendi sanatını koru.
+        return I || { ink: '#F7F4EC', plate: '#0A0705', alpha: 0.58 };
+      }
+      if (role === 'name') return { ink: t.name, alpha: 0 };
+      return { ink: (want && minContrast(want, d) >= 3) ? want : t.brand, alpha: 0 };
+    }
+    function halo(I) { return I.alpha > 0 || sp ? ' stroke="' + (I.plate || '#0A0705') + '" stroke-opacity="' + (I.alpha > 0 ? '.42' : '.22') + '" stroke-width="3" paint-order="stroke" stroke-linejoin="round"' : ''; }
+    function scrim(box, I) { return I.alpha > 0 ? '<rect data-sys="scrim" x="' + box.x.toFixed(1) + '" y="' + box.y.toFixed(1) + '" width="' + box.w.toFixed(1) + '" height="' + box.h.toFixed(1) + '" rx="' + Math.min(16, box.h / 2).toFixed(1) + '" fill="' + I.plate + '" fill-opacity="' + I.alpha + '" filter="url(#' + P + 'scr)" pointer-events="none"/>' : ''; }
     var zonePath = 'M0 0H' + W + 'V' + H + 'H0Z';
     var chips = Object.keys(CHIP_STOPS).map(function (k) {
       var s = CHIP_STOPS[k];
@@ -201,55 +220,99 @@
       '<linearGradient id="' + P + 'holo" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff6ec7"/><stop offset=".2" stop-color="#ffd86e"/><stop offset=".4" stop-color="#6effb5"/><stop offset=".6" stop-color="#6ec8ff"/><stop offset=".8" stop-color="#b06eff"/><stop offset="1" stop-color="#ff6ec7"/></linearGradient>' +
       '<filter id="' + P + 'fShadow" filterUnits="userSpaceOnUse" x="-200" y="-200" width="1300" height="960"><feDropShadow dx="0" dy="8" stdDeviation="9" flood-color="#000" flood-opacity=".5"/></filter>' +
       '<filter id="' + P + 'fEmboss" filterUnits="userSpaceOnUse" x="-200" y="-200" width="1300" height="960"><feDropShadow dx="2.5" dy="3.5" stdDeviation="2" flood-color="#000" flood-opacity=".55" result="a"/><feDropShadow in="a" dx="-1.5" dy="-1.5" stdDeviation="1" flood-color="#fff" flood-opacity=".55"/></filter>' +
-      (sp ? sp.defs : '') + '</defs>';
+      '<filter id="' + P + 'scr" x="-25%" y="-80%" width="150%" height="260%"><feGaussianBlur stdDeviation="7"/></filter>' +
+      (sp && !artless ? sp.defs : '') + '</defs>';
 
     var bgFill = bp.mode === 'solid' || bp.colors.length < 2 ? bp.colors[0] : 'url(#' + P + 'bg)';
-    var body = sp ? '<g data-id="bg" data-skin="' + esc(sk.id) + '">' + sp.under + '</g>' : '<rect data-id="bg" width="' + W + '" height="' + H + '" fill="' + bgFill + '"/>';
+    // Editör performansı: skin yazılar/çip katmanından ayrı, sabit bir SVG katmanında çizilebilir (o.skinOnly) ve sürükleme sırasında
+    // yalnızca sistem öğeleri yeniden çizilir (o.skinArtless). Mobilde ağır halı/doku skin'lerinde kasmayı önler.
+    var artless = !!(sp && o.skinArtless), skinOnly = !!(sp && o.skinOnly);
+    var body = artless ? '' : sp ? '<g data-id="bg" data-skin="' + esc(sk.id) + '">' + sp.under + '</g>' : '<rect data-id="bg" width="' + W + '" height="' + H + '" fill="' + bgFill + '"/>';
     if (!sp) d.layers.forEach(function (l) {
       if (l.type !== 'background' && l.visible) body += layerMarkup(l, P, o.interactive);
     });
-    var fin = sp ? sp.over : finishMarkup(bp.finish, P);
+    var fin = artless ? '' : sp ? sp.over : finishMarkup(bp.finish, P);
     if (fin) body += '<g pointer-events="none">' + fin + '</g>';
+    if (skinOnly) return defs + '<g clip-path="url(#' + P + 'cc)">' + body + '</g>' + sp.edge;
 
     // Sistem katmanları (Grup D): banka adı/logosu, çip, sistem bilgileri.
     var bp0 = pos('brand'), cp0 = pos('chip'), code0 = pos('code'), num0 = pos('number'), name0 = pos('name'), qr0 = pos('qr');
     var ix = bp0.x, iy = bp0.y, brandH = 54 * bp0.s, brandW = 300 * bp0.s, iw = brandH * ICON_VB[2] / ICON_VB[3], ih = brandH;
     var wh = 42 * bp0.s, ww = wh * WORDMARK.ratio, wx = ix + iw + 14 * bp0.s, wy = iy + (ih - wh) / 2;
-    var brand = '<g data-sys="brand">' +
-      '<svg x="' + ix + '" y="' + iy + '" width="' + iw + '" height="' + ih + '" viewBox="' + ICON_VB.join(' ') + '" fill="' + t.brand + '">' +
+    var brandBox = { x: bp0.x - 8, y: bp0.y - 6, w: iw + 14 * bp0.s + ww + 16, h: brandH + 12 }, brandInk = inkOf(brandBox, 'brand');
+    var brand = scrim(brandBox, brandInk) + '<g data-sys="brand">' +
+      '<svg x="' + ix + '" y="' + iy + '" width="' + iw + '" height="' + ih + '" viewBox="' + ICON_VB.join(' ') + '" fill="' + brandInk.ink + '">' +
       ICON.map(function (dd) { return '<path d="' + dd + '"/>'; }).join('') + '</svg>' +
       '<mask id="' + P + 'wm" maskUnits="userSpaceOnUse" x="' + wx + '" y="' + wy + '" width="' + ww + '" height="' + wh + '"><image href="' + WORDMARK.src + '" x="' + wx + '" y="' + wy + '" width="' + ww + '" height="' + wh + '"/></mask>' +
-      '<rect x="' + wx + '" y="' + wy + '" width="' + ww + '" height="' + wh + '" fill="' + t.brand + '" mask="url(#' + P + 'wm)"/></g>';
+      '<rect x="' + wx + '" y="' + wy + '" width="' + ww + '" height="' + wh + '" fill="' + brandInk.ink + '" mask="url(#' + P + 'wm)"/></g>';
     var cardToken = sys && sys.cardToken ? String(sys.cardToken) : '';
+    // Editör/şablon önizlemesinde henüz kart kimliği yoksa QR yerini görebilmek için örnek kimlik çizilir.
+    var qrToken = cardToken || (o.placeholder ? PREVIEW_TOKEN : '');
     var last4 = sys && sys.last4 ? String(sys.last4).replace(/[^A-Za-z0-9•]/g, '').slice(-4) : String((sys && sys.cardNumber) || '0000').replace(/\D/g, '').slice(-4);
     var codeText = cardToken || (sys && sys.cardCode) || '';
     var maskedNumber = sys && sys.cardNumber ? String(sys.cardNumber).replace(/\s/g,'').replace(/(\d{4})(?=\d)/g,'$1 ').trim() : '•••• •••• •••• ' + last4;
     var fontBase = Math.max(13, Math.min(22 * num0.s, num0.w / (0.62 * Math.max(1, Array.from(maskedNumber).length)))), codeFont = Math.max(12, 19 * code0.s);
-    var info = '<g data-sys="info">' +
-      (codeText ? '<text x="' + code0.x + '" y="' + (code0.y + 16 * code0.s) + '" font-family="' + FONT + '" font-size="' + (12*code0.s) + '" letter-spacing="1.8" fill="' + t.brand + '" opacity=".78">NEXUS KART KODU</text><text x="' + code0.x + '" y="' + (code0.y + 40 * code0.s) + '" font-family="' + FONT + '" font-size="' + codeFont + '" letter-spacing="1.2" font-weight="600" fill="' + t.brand + '">' + esc(codeText) + '</text>' : '') +
-      '<text x="' + num0.x + '" y="' + (num0.y + 25 * num0.s) + '" font-family="' + FONT + '" font-size="' + fontBase + '" letter-spacing="1.5" font-weight="600" fill="' + t.brand + '">' + esc(maskedNumber) + '</text>' +
-      '<text x="' + (W - 28) + '" y="' + (H - 24) + '" text-anchor="end" font-family="' + FONT + '" font-size="16" letter-spacing="2" fill="' + t.brand + '" opacity=".75">•••• ' + esc(last4) + '</text></g>';
+    var codeBox = { x: code0.x - 6, y: code0.y - 2, w: Math.max(150 * code0.s, Array.from(codeText).length * codeFont * 0.66 + 14), h: 50 * code0.s }, codeInk = inkOf(codeBox, 'code');
+    var numBox = { x: num0.x - 6, y: num0.y - 2, w: Math.min(num0.w + 12, Array.from(maskedNumber).length * fontBase * 0.72 + 14), h: 34 * num0.s + 4 }, numInk = inkOf(numBox, 'number');
+    var footBox = { x: W - 28 - 124, y: H - 24 - 20, w: 130, h: 28 }, footInk = inkOf(footBox, 'number');
+    var info = (codeText ? scrim(codeBox, codeInk) : '') + scrim(numBox, numInk) + scrim(footBox, footInk) + '<g data-sys="info">' +
+      (codeText ? '<text x="' + code0.x + '" y="' + (code0.y + 16 * code0.s) + '" font-family="' + FONT + '" font-size="' + (12*code0.s) + '" letter-spacing="1.8" fill="' + codeInk.ink + '" opacity=".82"' + halo(codeInk) + '>NEXUS KART KODU</text><text x="' + code0.x + '" y="' + (code0.y + 40 * code0.s) + '" font-family="' + FONT + '" font-size="' + codeFont + '" letter-spacing="1.2" font-weight="600" fill="' + codeInk.ink + '"' + halo(codeInk) + '>' + esc(codeText) + '</text>' : '') +
+      '<text x="' + num0.x + '" y="' + (num0.y + 25 * num0.s) + '" font-family="' + FONT + '" font-size="' + fontBase + '" letter-spacing="1.5" font-weight="600" fill="' + numInk.ink + '"' + halo(numInk) + '>' + esc(maskedNumber) + '</text>' +
+      '<text x="' + (W - 28) + '" y="' + (H - 24) + '" text-anchor="end" font-family="' + FONT + '" font-size="16" letter-spacing="2" fill="' + footInk.ink + '" opacity=".8"' + halo(footInk) + '>•••• ' + esc(last4) + '</text></g>';
 
+    // Çip: kullanıcının seçimi (design.chipStyle) her zaman geçerlidir. Skin'in önerdiği çip yalnızca kullanıcı henüz
+    // bir çip seçmediyse (varsayılan 'gold' ve chipPicked işaretsiz) kullanılır.
+    var chipId = d.chipStyle || 'gold';
+    if (sp && sk.chip && chipId === 'gold' && d.chipPicked !== true) chipId = sk.chip;
     // Hiçbir renk logoya yeterli kontrast veremiyorsa (ör. çok renkli/orta tonlu zemin) sistem, markanın arkasına kendi yarı saydam zeminini koyar.
     if (t.plate) {
       body += '<rect data-sys="brand-plate" x="' + bp0.x + '" y="' + (bp0.y - 4) + '" width="' + (brandW + 8) + '" height="' + (brandH + 8) + '" rx="18" fill="' + (t.dark ? 'rgba(0,0,0,.5)' : 'rgba(255,255,255,.6)') + '"/>';
     }
-    body += brand + chipMarkup((sp && sk.chip) || d.chipStyle || 'gold', cp0.x, cp0.y, 100 * cp0.s, 78 * cp0.s, P) + info + qrMarkup(cardToken, P, qr0.x, qr0.y, R.sysDims('qr', d.qrStyle).w * qr0.s);
+    body += brand + chipMarkup(chipId, cp0.x, cp0.y, 100 * cp0.s, 78 * cp0.s, P) + info + (d.qrEnabled === false ? '' : qrMarkup(qrToken, qr0.x, qr0.y, R.sysDims('qr', d.qrStyle).w * qr0.s));
 
     // Kart sahibi adı: editördeki sistem kutusu koordinatlarını kullanır.
     var nm = String(d.userDisplayName || '').toLocaleUpperCase('tr-TR');
     var len = Math.max(1, Array.from(nm).length);
     var nameSize = Math.min(28 * name0.s, name0.w / (0.95 * len));
-    body += '<text data-id="name" x="' + name0.x + '" y="' + (name0.y + 27 * name0.s) + '" font-family="' + FONT + '" font-weight="600" font-size="' + nameSize.toFixed(1) +
-      '" letter-spacing="' + (nameSize * 0.12).toFixed(1) + '" fill="' + t.name + '">' + esc(nm) + '</text>';
+    var nameBox = { x: name0.x - 6, y: name0.y - 2, w: Math.min(name0.w, len * nameSize * 0.86) + 14, h: 36 * name0.s }, nameInk = inkOf(nameBox, 'name');
+    body += scrim(nameBox, nameInk) + '<text data-id="name" x="' + name0.x + '" y="' + (name0.y + 27 * name0.s) + '" font-family="' + FONT + '" font-weight="600" font-size="' + nameSize.toFixed(1) +
+      '" letter-spacing="' + (nameSize * 0.12).toFixed(1) + '" fill="' + nameInk.ink + '"' + halo(nameInk) + '>' + esc(nm) + '</text>';
 
-    var edge = '<rect x="1" y="1" width="' + (W - 2) + '" height="' + (H - 2) + '" rx="35" fill="none" stroke="rgba(255,255,255,.2)" stroke-width="2" pointer-events="none"/>';
-    return defs + '<g clip-path="url(#' + P + 'cc)">' + body + '</g>' + (sp ? sp.edge : edge);
+    // Editör: sistem öğelerini sahnede seçip sürüklemek için görünmez dokunma alanları (kapalı QR'ın alanı yoktur).
+    if (o.interactive) {
+      R.SYS_KEYS.forEach(function (k) {
+        if (k === 'qr' && d.qrEnabled === false) return;
+        var b = R.sysBox(k, se[k] || R.sysDefaults(d.orientation)[k], d.qrStyle);
+        var hp = Math.max(0, +o.hitPad || 0);
+        body += '<rect data-sk="' + k + '" x="' + (b.x - hp) + '" y="' + (b.y - hp) + '" width="' + (b.w + 2 * hp) + '" height="' + (b.h + 2 * hp) + '" fill="transparent"/>';
+      });
+    }
+
+    var edge = artless ? '' : '<rect x="1" y="1" width="' + (W - 2) + '" height="' + (H - 2) + '" rx="35" fill="none" stroke="rgba(255,255,255,.2)" stroke-width="2" pointer-events="none"/>';
+    return defs + '<g clip-path="url(#' + P + 'cc)">' + body + '</g>' + (artless ? '' : sp ? sp.edge : edge);
   }
 
   function cardSvg(d, sys, o) {
     var cv = R.canvasOf(d && d.orientation); W = cv.width; H = cv.height;
     return '<svg class="card-svg" viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Forevye Nexus sanal kartı">' + renderCard(d, sys, o) + '</svg>';
+  }
+  // data-blend işaretli katmanların karışım kipini DOM'a eklendikten sonra uygular.
+  function applyBlend(node) {
+    Array.prototype.forEach.call(node.querySelectorAll('[data-blend]'), function (n) { n.style.mixBlendMode = n.getAttribute('data-blend'); });
+  }
+  // Çip görünümü seçicisindeki küçük önizleme.
+  function chipSvg(style) {
+    var k = CHIP_STOPS[style] ? style : 'gold', s = CHIP_STOPS[k], P = 'pv' + k + '_';
+    return '<svg viewBox="-2 -2 104 82" aria-hidden="true"><defs><linearGradient id="' + P + 'chip_' + k + '" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="' + s[0] + '"/><stop offset=".5" stop-color="' + s[1] + '"/><stop offset="1" stop-color="' + s[2] + '"/></linearGradient>' +
+      '<linearGradient id="' + P + 'chipsheen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".35"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>' +
+      chipMarkup(k, 0, 0, 100, 78, P) + '</svg>';
+  }
+  // “QR'yi büyüt” penceresi için tek başına QR.
+  function qrSvg(token, o) {
+    o = o || {};
+    var size = Number(o.size) || 300, inner = qrMarkup(token, 0, 0, size);
+    if (!inner) return '<p>QR oluşturulamadı.</p>';
+    return '<svg class="' + esc(o.cls || '') + '" viewBox="0 0 ' + size + ' ' + size + '" width="' + size + '" height="' + size + '" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Kart QR kodu">' + inner + '</svg>';
   }
   function iconSvg(cls) {
     return '<svg class="' + (cls || '') + '" viewBox="' + ICON_VB.join(' ') + '" fill="currentColor" aria-hidden="true">' +
@@ -257,6 +320,6 @@
   }
 
   root.FNXRender = { renderCard: renderCard, cardSvg: cardSvg, iconSvg: iconSvg, shapeInner: shapeInner, tone: tone,
-    contrast: contrast, minContrast: minContrast, relLum: relLum, esc: esc, bgLayer: bgLayer, chipMarkup: chipMarkup, WORDMARK: WORDMARK };
+    applyBlend: applyBlend, chipSvg: chipSvg, qrSvg: qrSvg, contrast: contrast, minContrast: minContrast, relLum: relLum, esc: esc, bgLayer: bgLayer, chipMarkup: chipMarkup, WORDMARK: WORDMARK };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.FNXRender;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -17,6 +17,7 @@
 | Basketball Supporters — International | 15 |
 | Anatolian Turkish Rug Motifs | 30 |
 | Anatolian Turkish Rug Motifs II | 30 |
-| Anatolian Kilim & Carpet Mix | 50 |
+| Anatolian Kilim & Carpet Mix | 39 |
+| Anadolu Dokumaları | 100 |
 
-**Toplam: 360 kart.**
+**Toplam: 449 kart.**

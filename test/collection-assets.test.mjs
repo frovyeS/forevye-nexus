@@ -34,10 +34,10 @@ test('koleksiyon SVG vitrinleri resmî arma veya lisanslı karakter görseli iç
 
 import '../public/js/card-skins.js';
 
-test('310 kart yüzeyinin tamamı render edilebilir; yıldız motifi özgün takımyıldız geometrisi üretir', () => {
+test('449 koleksiyon kart yüzeyinin tamamı render edilebilir; yıldız motifi özgün takımyıldız geometrisi üretir', () => {
   const entries = globalThis.FNXSkins.catalog.filter(x => /^nx(?:250|280)_/.test(x.id));
-  assert.equal(entries.length, 310);
-  assert.equal(new Set(entries.map(x => x.id)).size, 310);
+  assert.equal(entries.length, 449);
+  assert.equal(new Set(entries.map(x => x.id)).size, 449);
   for (const item of entries) {
     const skin = globalThis.FNXSkins.get(item.id);
     assert.ok(skin && typeof skin.build === 'function', item.id);
