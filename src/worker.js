@@ -14,6 +14,7 @@ import { passRoutes, passInternalRoutes, passAdminRoutes, passOrigins } from './
 import { shopRoutes, shopAdminRoutes, shopOrigins, cardSkinRoute } from './routes/shop.js';
 import { cronTick } from './lib/market.js';
 import { externalCrystalRoutes } from './routes/external-crystal.js';
+import { externalGameRoutes } from './routes/external-game.js';
 import { externalPassRoutes } from './routes/external-pass.js';
 import { bankRoutes, bankOrigins, useBankToken } from './routes/bank.js';
 
@@ -212,7 +213,9 @@ export default {
     const cors = siteCors(req, env, url);
     if (req.method === 'OPTIONS' && corsPath(url.pathname)) return new Response(null, { status: cors ? 204 : 403, headers: cors || {} });
     try {
-      const res = url.pathname.startsWith('/api/ext/pass/')
+      const res = url.pathname.startsWith('/api/ext/game/')
+        ? await externalGameRoutes.handle(req, env, url)
+        : url.pathname.startsWith('/api/ext/pass/')
         ? await externalPassRoutes.handle(req, env, url)
         : (url.pathname.startsWith('/api/ext/timer-reward/') || url.pathname === '/api/ext/crystal/account' || url.pathname === '/api/ext/crystal/deposit' || url.pathname === '/api/ext/crystal/spend' || url.pathname === '/api/ext/crystal/reward')
           ? await externalCrystalRoutes.handle(req, env, url)
