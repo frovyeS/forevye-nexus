@@ -89,3 +89,11 @@ yönetici paneli (kullanıcı ara, askı, duyuru, şablon, rol, ters kayıt/düz
 ### Masaüstü uygulama ikonu
 
 PWA/masaüstüne yükleme ikonu artık koyu (#111827) yuvarlatılmış zemin üzerinde açık renk NEXUS işareti kullanır; şeffaf beyaz ikonun masaüstünde kaybolması önlenir. `public/manifest.webmanifest` ve PNG/SVG ikon varyantları bu amaçla eklenmiştir. İkonu daha önce yüklediyseniz tarayıcıdan uygulamayı kaldırıp yeniden yükleyin veya uygulama ikonunu/önbelleğini yenileyin.
+
+
+## Asfalt Rüzgârı — FN → ALTIN bağlantısı
+
+- Nexus Worker bu entegrasyon için yalnızca imzalı sunucu uçlarını sunar: `POST /api/ext/game/account` ve `POST /api/ext/game/convert`.
+- İstekler Mikro-Klima Worker'ından gelir. Mikro-Klima `NEXUS_SECRET`, Nexus ise `GIFTCARD_API_SECRET` kullanır; iki gizli değer birebir aynı olmalıdır.
+- Asfalt Rüzgârı tarayıcısı bu uçları doğrudan çağırmaz. Tarayıcı → Mikro-Klima Worker (`asfalt-ruzgari` ID app token doğrulaması) → HMAC imzalı Nexus Worker → Banka defteri zinciri kullanılır.
+- `GIFTCARD_API_URL` ve `MAIL_RELAY_URL` Mikro-Klima Worker adresidir; `NEXUS_BANK_API_URL` ise bu Nexus Worker'ın kendi adresi değildir, Mikro-Klima yapılandırmasında Nexus API adresi olarak tutulur. İki Cloudflare hesabının Worker adresleri birbirinin yerine yazılmamalıdır.
