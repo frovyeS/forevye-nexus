@@ -146,8 +146,12 @@
       'translate(' + cx + ' ' + cy + ') scale(' + (p.flipX ? -1 : 1) + ' ' + (p.flipY ? -1 : 1) + ') translate(' + (-cx) + ' ' + (-cy) + ') ' +
       'scale(' + (p.width / 100) + ' ' + (p.height / 100) + ')';
     var fx = p.effects || [], filter = '';
-    if (fx.indexOf('emboss') >= 0) filter = ' filter="url(#' + P + 'fEmboss)"';
-    else if (fx.indexOf('shadow') >= 0) filter = ' filter="url(#' + P + 'fShadow)"';
+    // Kart üzerindeki yazılara kabartma/gölge filtresi uygulama:
+    // siyah ve beyaz çift gölge metinlerin çevresinde parlama oluşturuyordu.
+    if (p.kind !== 'text') {
+      if (fx.indexOf('emboss') >= 0) filter = ' filter="url(#' + P + 'fEmboss)"';
+      else if (fx.indexOf('shadow') >= 0) filter = ' filter="url(#' + P + 'fShadow)"';
+    }
     var hit = interactive && R.STROKE_ONLY.has(p.kind) ? '<rect width="100" height="100" fill="transparent"/>' : '';
     var fill = p.kind === 'nexus' ? p.fill : p.fill;
     var inner = shapeInner(p.kind, Object.assign({}, p, { fill: fill }));
