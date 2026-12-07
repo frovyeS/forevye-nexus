@@ -205,8 +205,15 @@
     }
     // Yazı çevresindeki halo/kontur kaldırıldı (siyah-beyaz gölge sorunu).
     function halo(I) { return ''; }
-    // Yazı arkasındaki bulanık koyu/açık plaka kaldırıldı.
-    function scrim(box, I) { return ''; }
+    // Yazı arkasında bulanık gölge YOK. Yalnızca yazı zeminle gerçekten karışıyorsa (kontrast yetersiz) net kenarlı,
+    // yarı saydam bir etiket zemini çizilir (kartın alt etiketi gibi). Kontrast yeterliyse hiçbir şey çizilmez.
+    function scrim(box, I) {
+      if (!(I.alpha >= 0.4)) return '';
+      var lightPlate = I.plate && I.plate.toUpperCase() === '#FBF7EC';
+      return '<rect data-sys="scrim" x="' + box.x.toFixed(1) + '" y="' + box.y.toFixed(1) + '" width="' + box.w.toFixed(1) + '" height="' + box.h.toFixed(1) +
+        '" rx="' + Math.min(16, box.h / 2).toFixed(1) + '" fill="' + (I.plate || '#100B08') + '" fill-opacity="' + (lightPlate ? '.80' : '.74') +
+        '" stroke="' + I.ink + '" stroke-opacity=".22" stroke-width="1" pointer-events="none"/>';
+    }
     var zonePath = 'M0 0H' + W + 'V' + H + 'H0Z';
     var chips = Object.keys(CHIP_STOPS).map(function (k) {
       var s = CHIP_STOPS[k];
