@@ -146,12 +146,8 @@
       'translate(' + cx + ' ' + cy + ') scale(' + (p.flipX ? -1 : 1) + ' ' + (p.flipY ? -1 : 1) + ') translate(' + (-cx) + ' ' + (-cy) + ') ' +
       'scale(' + (p.width / 100) + ' ' + (p.height / 100) + ')';
     var fx = p.effects || [], filter = '';
-    // Kart üzerindeki yazılara kabartma/gölge filtresi uygulama:
-    // siyah ve beyaz çift gölge metinlerin çevresinde parlama oluşturuyordu.
-    if (p.kind !== 'text') {
-      if (fx.indexOf('emboss') >= 0) filter = ' filter="url(#' + P + 'fEmboss)"';
-      else if (fx.indexOf('shadow') >= 0) filter = ' filter="url(#' + P + 'fShadow)"';
-    }
+    if (fx.indexOf('emboss') >= 0) filter = ' filter="url(#' + P + 'fEmboss)"';
+    else if (fx.indexOf('shadow') >= 0) filter = ' filter="url(#' + P + 'fShadow)"';
     var hit = interactive && R.STROKE_ONLY.has(p.kind) ? '<rect width="100" height="100" fill="transparent"/>' : '';
     var fill = p.kind === 'nexus' ? p.fill : p.fill;
     var inner = shapeInner(p.kind, Object.assign({}, p, { fill: fill }));
@@ -207,8 +203,10 @@
       if (role === 'name') return { ink: t.name, alpha: 0 };
       return { ink: (want && minContrast(want, d) >= 3) ? want : t.brand, alpha: 0 };
     }
-    function halo(I) { return I.alpha > 0 || sp ? ' stroke="' + (I.plate || '#0A0705') + '" stroke-opacity="' + (I.alpha > 0 ? '.42' : '.22') + '" stroke-width="3" paint-order="stroke" stroke-linejoin="round"' : ''; }
-    function scrim(box, I) { return I.alpha > 0 ? '<rect data-sys="scrim" x="' + box.x.toFixed(1) + '" y="' + box.y.toFixed(1) + '" width="' + box.w.toFixed(1) + '" height="' + box.h.toFixed(1) + '" rx="' + Math.min(16, box.h / 2).toFixed(1) + '" fill="' + I.plate + '" fill-opacity="' + I.alpha + '" filter="url(#' + P + 'scr)" pointer-events="none"/>' : ''; }
+    // Yazı çevresindeki halo/kontur kaldırıldı (siyah-beyaz gölge sorunu).
+    function halo(I) { return ''; }
+    // Yazı arkasındaki bulanık koyu/açık plaka kaldırıldı.
+    function scrim(box, I) { return ''; }
     var zonePath = 'M0 0H' + W + 'V' + H + 'H0Z';
     var chips = Object.keys(CHIP_STOPS).map(function (k) {
       var s = CHIP_STOPS[k];
@@ -269,7 +267,7 @@
     var chipId = d.chipStyle || 'gold';
     if (sp && sk.chip && chipId === 'gold' && d.chipPicked !== true) chipId = sk.chip;
     // Hiçbir renk logoya yeterli kontrast veremiyorsa (ör. çok renkli/orta tonlu zemin) sistem, markanın arkasına kendi yarı saydam zeminini koyar.
-    if (t.plate) {
+    if (false && t.plate) {
       body += '<rect data-sys="brand-plate" x="' + bp0.x + '" y="' + (bp0.y - 4) + '" width="' + (brandW + 8) + '" height="' + (brandH + 8) + '" rx="18" fill="' + (t.dark ? 'rgba(0,0,0,.5)' : 'rgba(255,255,255,.6)') + '"/>';
     }
     body += brand + chipMarkup(chipId, cp0.x, cp0.y, 100 * cp0.s, 78 * cp0.s, P) + info + (d.qrEnabled === false ? '' : qrMarkup(qrToken, qr0.x, qr0.y, R.sysDims('qr', d.qrStyle).w * qr0.s));
